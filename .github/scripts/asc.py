@@ -462,6 +462,30 @@ def ensure_internal_testers(args) -> int:
     return 0
 
 
+def register_bundle_ids(args) -> int:
+    token = make_token()
+    report = []
+    for item in args.bundle_id:
+        identifier, _, label = item.partition("=")
+        identifier = identifier.strip()
+        label = (label or args.app_name or identifier).strip()
+        resource = find_bundle_id(identifier, token)
+        if resource:
+            line = "{}: already registered (id: `{}`)".format(identifier, resource["id"])
+        else:
+            clean_name = re.sub(r"[^A-Za-z0-9 ]", " ", label).strip() or "App"
+            clean_name = re.sub(r" +", " ", clean_name)[:64]
+            created = call("POST", "/bundleIds", token, {"data": {"type": "bundleIds", "attributes": {
+                "identifier": identifier, "name": clean_name, "platform": "IOS"}}})["data"]
+            line = "{}: **registered now** (id: `{}`)".format(identifier, created["id"])
+        report.append(line)
+        print(line.replace("**", ""), file=sys.stderr)
+    if args.summary:
+        with open(args.summary, "a") as handle:
+            handle.write("### Bundle IDs\n\n" + "".join("- {}\n".format(line) for line in report) + "\n")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -479,6 +503,11 @@ def main() -> int:
     p.add_argument("--summary", help="append a Markdown report here (the step summary)")
     p.add_argument("--app-name", default="", help="prefix for the names of new bundle IDs")
     p.set_defaults(func=ensure_identifiers)
+    p = sub.add_parser("register-bundle-ids")
+    p.add_argument("--bundle-id", action="append", required=True, help="identifier or identifier=Name")
+    p.add_argument("--app-name", default="")
+    p.add_argument("--summary", help="append a Markdown report here (the step summary)")
+    p.set_defaults(func=register_bundle_ids)
     p = sub.add_parser("ensure-internal-testers")
     p.add_argument("--bundle-id", required=True)
     p.add_argument("--group-name", default="Internal Testers")

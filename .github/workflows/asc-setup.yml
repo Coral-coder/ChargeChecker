@@ -1,0 +1,65 @@
+name: App Store Connect Setup
+
+on:
+  workflow_dispatch:
+    inputs:
+      group_name:
+        description: "TestFlight internal beta group name"
+        required: false
+        default: "Internal Testers"
+
+permissions:
+  contents: read
+
+jobs:
+  asc-setup:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      BUNDLE_ID: com.lightwave.chargechecker
+      WIDGET_BUNDLE_ID: com.lightwave.chargechecker.widgets
+      APP_NAME: ChargeChecker
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install App Store Connect API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ -z "${!name}" ]; then echo "::error::Missing secret $name"; exit 1; fi
+          done
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_KEY_P8" > "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+
+      - name: Register Bundle IDs (App + Live Activity Widget)
+        run: |
+          python3 .github/scripts/asc.py register-bundle-ids \
+            --bundle-id "$BUNDLE_ID=ChargeChecker" \
+            --bundle-id "$WIDGET_BUNDLE_ID=ChargeChecker Widgets" \
+            --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Check App Store Connect app record & enroll internal testers
+        run: |
+          status=0
+          python3 .github/scripts/asc.py ensure-app --bundle-id "$BUNDLE_ID" --name "$APP_NAME" || status=$?
+          if [ "$status" -eq 0 ]; then
+            echo "App record exists — ensuring internal testers are enrolled..."
+            python3 .github/scripts/asc.py ensure-internal-testers \
+              --bundle-id "$BUNDLE_ID" \
+              --group-name "${{ inputs.group_name || 'Internal Testers' }}" \
+              --summary "$GITHUB_STEP_SUMMARY"
+          elif [ "$status" -eq 3 ]; then
+            echo "APP_RECORD_MISSING=true"
+            echo "### App Store Connect App Record Needed" >> "$GITHUB_STEP_SUMMARY"
+            echo "Both bundle IDs are registered, but Apple's public App Store Connect API cannot create a new App record. Create it once in App Store Connect (Apps → + → New App → Bundle ID \`$BUNDLE_ID\`, Name \`$APP_NAME\`, SKU \`com-lightwave-chargechecker\`), then re-run **iOS TestFlight**." >> "$GITHUB_STEP_SUMMARY"
+          else
+            exit "$status"
+          fi
+
+      - name: Remove keys
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"
